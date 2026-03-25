@@ -1,0 +1,667 @@
+-- ═══════════════════════════════════════════════
+--   JJS MOBILE SCRIPT | DELTA | CoreGui Safe
+--   Lock-On | Fly + DPad | Lag Reducer | Config
+-- ═══════════════════════════════════════════════
+
+-- Cleanup previous run
+if _G.JJS_GUI then
+    pcall(function() _G.JJS_GUI:Destroy() end)
+    _G.JJS_GUI = nil
+end
+if _G.JJS_CONNS then
+    for _, c in ipairs(_G.JJS_CONNS) do
+        pcall(function() c:Disconnect() end)
+    end
+end
+_G.JJS_CONNS = {}
+
+-- ── Services ──────────────────────────────────
+local Players  = game:GetService("Players")
+local RS       = game:GetService("RunService")
+local TweenS   = game:GetService("TweenService")
+local UIS      = game:GetService("UserInputService")
+local WS       = game:GetService("Workspace")
+local Light    = game:GetService("Lighting")
+local CoreGui  = game:GetService("CoreGui")
+
+local LP  = Players.LocalPlayer
+local Cam = WS.CurrentCamera
+
+-- ── Config ────────────────────────────────────
+if not _G.JJS_CFG then
+    _G.JJS_CFG = {
+        LockOn    = false,
+        LockRange = 150,
+        Fly       = false,
+        FlySpeed  = 60,
+        Lag       = false,
+    }
+end
+local C = _G.JJS_CFG
+
+-- ── Char helpers ──────────────────────────────
+local function Root()
+    local ch = LP.Character
+    return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+local function Hum()
+    local ch = LP.Character
+    return ch and ch:FindFirstChildOfClass("Humanoid")
+end
+
+-- ── Fire in-game GUI button ───────────────────
+local function FireBtn(words)
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextButton") or d:IsA("ImageButton") then
+            local low = d.Name:lower()
+            for _, w in ipairs(words) do
+                if low:find(w, 1, true) then
+                    pcall(function() d.MouseButton1Click:Fire() end)
+                    return
+                end
+            end
+        end
+    end
+end
+
+-- ══════════════════════════════════════════════
+--  LOCK-ON
+-- ══════════════════════════════════════════════
+local LockTarget = nil
+local LockConn   = nil
+
+local function GetTarget()
+    local best, bd = nil, C.LockRange
+    local vs = Cam.ViewportSize
+    local cx, cy = vs.X / 2, vs.Y / 2
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            if r and h and h.Health > 0 then
+                local sp, vis = Cam:WorldToViewportPoint(r.Position)
+                if vis then
+                    local d = ((sp.X - cx)^2 + (sp.Y - cy)^2)^0.5
+                    if d < bd then best = p bd = d end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function StartLock()
+    FireBtn({"lock","target","lockon"})
+    LockTarget = GetTarget()
+    if not LockTarget then return end
+    if LockConn then LockConn:Disconnect() end
+    LockConn = RS.RenderStepped:Connect(function()
+        if not C.LockOn or not LockTarget then return end
+        local ch = LockTarget.Character
+        if not ch then LockTarget = nil return end
+        local r = ch:FindFirstChild("HumanoidRootPart")
+        local h = ch:FindFirstChildOfClass("Humanoid")
+        if not r or (h and h.Health <= 0) then LockTarget = nil return end
+        Cam.CFrame = Cam.CFrame:Lerp(
+            CFrame.new(Cam.CFrame.Position, r.Position + Vector3.new(0,1.5,0)), 0.1)
+    end)
+    table.insert(_G.JJS_CONNS, LockConn)
+end
+
+local function StopLock()
+    FireBtn({"lock","target","lockon"})
+    LockTarget = nil
+    if LockConn then LockConn:Disconnect() LockConn = nil end
+end
+
+-- ══════════════════════════════════════════════
+--  FLY
+-- ══════════════════════════════════════════════
+local BV, BG, FlyLoop = nil, nil, nil
+local FK = { w=false, s=false, a=false, d=false, q=false, e=false }
+
+local function StartFly()
+    FireBtn({"fly","flight"})
+    local r = Root()
+    local h = Hum()
+    if not r or not h then return end
+    if BV then BV:Destroy() end
+    if BG then BG:Destroy() end
+
+    BV = Instance.new("BodyVelocity")
+    BV.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+    BV.Velocity  = Vector3.new(0, 0, 0)
+    BV.Parent    = r
+
+    BG = Instance.new("BodyGyro")
+    BG.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+    BG.D      = 100
+    BG.P      = 1e4
+    BG.CFrame = r.CFrame
+    BG.Parent = r
+
+    h.PlatformStand = true
+
+    if FlyLoop then FlyLoop:Disconnect() end
+    FlyLoop = RS.RenderStepped:Connect(function()
+        if not C.Fly then return end
+        local rt = Root()
+        if not rt then return end
+        local cf  = Cam.CFrame
+        local dir = Vector3.new(0, 0, 0)
+        if FK.w then dir = dir + cf.LookVector  end
+        if FK.s then dir = dir - cf.LookVector  end
+        if FK.a then dir = dir - cf.RightVector end
+        if FK.d then dir = dir + cf.RightVector end
+        if FK.q then dir = dir + Vector3.new(0, 1, 0) end
+        if FK.e then dir = dir - Vector3.new(0, 1, 0) end
+        if dir.Magnitude > 0 then
+            BV.Velocity = dir.Unit * C.FlySpeed
+        else
+            BV.Velocity = Vector3.new(0, 0, 0)
+        end
+        BG.CFrame = cf
+    end)
+    table.insert(_G.JJS_CONNS, FlyLoop)
+end
+
+local function StopFly()
+    FireBtn({"fly","flight"})
+    if FlyLoop then FlyLoop:Disconnect() FlyLoop = nil end
+    if BV then BV:Destroy() BV = nil end
+    if BG then BG:Destroy() BG = nil end
+    local h = Hum()
+    if h then h.PlatformStand = false end
+    for k in pairs(FK) do FK[k] = false end
+end
+
+-- ══════════════════════════════════════════════
+--  LAG REDUCER
+-- ══════════════════════════════════════════════
+local RemovedObjs = {}
+
+local function StartLag()
+    for _, o in ipairs(WS:GetDescendants()) do
+        local t = o.ClassName
+        if t == "Texture" or t == "Decal" or t == "ParticleEmitter"
+        or t == "Beam"    or t == "Trail" or t == "Smoke"
+        or t == "Fire"    or t == "Sparkles" then
+            table.insert(RemovedObjs, {obj = o, par = o.Parent})
+            o.Parent = nil
+        end
+    end
+    Light.GlobalShadows  = false
+    Light.ShadowSoftness = 0
+    Light.FogEnd         = 9e8
+    Light.FogStart       = 9e8
+end
+
+local function StopLag()
+    for _, e in ipairs(RemovedObjs) do
+        pcall(function() e.obj.Parent = e.par end)
+    end
+    RemovedObjs = {}
+    Light.GlobalShadows  = true
+    Light.ShadowSoftness = 0.5
+    Light.FogEnd         = 100000
+    Light.FogStart       = 0
+end
+
+-- ══════════════════════════════════════════════
+--  COLOURS & FONTS
+-- ══════════════════════════════════════════════
+local cBG   = Color3.fromRGB(13,  13,  20)
+local cCard = Color3.fromRGB(24,  24,  38)
+local cHead = Color3.fromRGB(19,  19,  30)
+local cAcc  = Color3.fromRGB(128, 38,  218)
+local cGrn  = Color3.fromRGB(38,  195, 78)
+local cRed  = Color3.fromRGB(208, 52,  52)
+local cWht  = Color3.fromRGB(232, 232, 252)
+local cGry  = Color3.fromRGB(108, 108, 132)
+local cDpad = Color3.fromRGB(16,  16,  28)
+local FBOLD = Enum.Font.SourceSansBold
+local FREG  = Enum.Font.SourceSans
+
+local function Tw(o, p, t)
+    TweenS:Create(o, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad), p):Play()
+end
+
+local function Rnd(o, r)
+    local uc = Instance.new("UICorner")
+    uc.CornerRadius = UDim.new(0, r or 10)
+    uc.Parent = o
+end
+
+local function Bdr(o, col, th)
+    local s = Instance.new("UIStroke")
+    s.Color = col or cAcc
+    s.Thickness = th or 1.5
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = o
+end
+
+-- ══════════════════════════════════════════════
+--  SCREEN GUI  →  CoreGui (works in all executors)
+-- ══════════════════════════════════════════════
+local SG = Instance.new("ScreenGui")
+SG.Name           = "JJS_SG"
+SG.ResetOnSpawn   = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.Parent         = CoreGui
+_G.JJS_GUI        = SG
+
+-- ── Main panel ────────────────────────────────
+local PW, PH = 248, 0   -- height will grow with rows
+local Panel = Instance.new("Frame")
+Panel.Size             = UDim2.new(0, PW, 0, 42)  -- starts at header height, expands
+Panel.Position         = UDim2.new(1, -(PW + 8), 0, 55)
+Panel.BackgroundColor3 = cBG
+Panel.BorderSizePixel  = 0
+Panel.ClipsDescendants = true
+Panel.Parent           = SG
+Rnd(Panel, 12)
+Bdr(Panel, cAcc, 1.5)
+
+-- ── Drag (touch) ─────────────────────────────
+do
+    local dragging, dStart, pStart = false, nil, nil
+    Panel.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dStart   = i.Position
+            pStart   = Panel.Position
+        end
+    end)
+    Panel.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    local dc = UIS.InputChanged:Connect(function(i)
+        if dragging and i.UserInputType == Enum.UserInputType.Touch then
+            local delta = i.Position - dStart
+            Panel.Position = UDim2.new(
+                pStart.X.Scale, pStart.X.Offset + delta.X,
+                pStart.Y.Scale, pStart.Y.Offset + delta.Y)
+        end
+    end)
+    table.insert(_G.JJS_CONNS, dc)
+end
+
+-- ── Header ────────────────────────────────────
+local Header = Instance.new("Frame")
+Header.Size             = UDim2.new(1, 0, 0, 42)
+Header.Position         = UDim2.new(0, 0, 0, 0)
+Header.BackgroundColor3 = cHead
+Header.BorderSizePixel  = 0
+Header.Parent           = Panel
+Rnd(Header, 12)
+
+-- patch bottom corners of header
+local hPatch = Instance.new("Frame")
+hPatch.Size             = UDim2.new(1, 0, 0, 12)
+hPatch.Position         = UDim2.new(0, 0, 1, -12)
+hPatch.BackgroundColor3 = cHead
+hPatch.BorderSizePixel  = 0
+hPatch.Parent           = Header
+
+local Title = Instance.new("TextLabel")
+Title.Size               = UDim2.new(1, -46, 1, 0)
+Title.Position           = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text               = "⚔  JJS MOBILE"
+Title.TextColor3         = cWht
+Title.Font               = FBOLD
+Title.TextSize           = 15
+Title.TextXAlignment     = Enum.TextXAlignment.Left
+Title.Parent             = Header
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size             = UDim2.new(0, 28, 0, 24)
+MinBtn.Position         = UDim2.new(1, -34, 0.5, -12)
+MinBtn.BackgroundColor3 = cAcc
+MinBtn.Text             = "—"
+MinBtn.TextColor3       = cWht
+MinBtn.Font             = FBOLD
+MinBtn.TextSize         = 15
+MinBtn.BorderSizePixel  = 0
+MinBtn.Parent           = Header
+Rnd(MinBtn, 6)
+
+-- ── Content frame (rows stack here) ──────────
+local Content = Instance.new("Frame")
+Content.Size             = UDim2.new(1, 0, 1, -42)
+Content.Position         = UDim2.new(0, 0, 0, 42)
+Content.BackgroundTransparency = 1
+Content.Parent           = Panel
+
+-- Running Y cursor inside Content
+local CY = 8
+
+local function FinishPanel()
+    PH = CY + 10
+    Panel.Size = UDim2.new(0, PW, 0, PH)
+end
+
+-- ── Minimise ──────────────────────────────────
+local mini = false
+MinBtn.MouseButton1Click:Connect(function()
+    mini = not mini
+    MinBtn.Text = mini and "+" or "—"
+    Tw(Panel, {Size = UDim2.new(0, PW, 0, mini and 42 or PH)})
+end)
+
+-- ══════════════════════════════════════════════
+--  ROW BUILDERS
+-- ══════════════════════════════════════════════
+
+-- Section label
+local function SLabel(txt)
+    local l = Instance.new("TextLabel")
+    l.Size     = UDim2.new(1, -16, 0, 16)
+    l.Position = UDim2.new(0, 10, 0, CY)
+    l.BackgroundTransparency = 1
+    l.Text     = txt
+    l.TextColor3 = cAcc
+    l.Font       = FBOLD
+    l.TextSize   = 10
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = Content
+    CY = CY + 20
+end
+
+-- Toggle card — returns set(bool) function
+local function TRow(icon, lbl, init, cb)
+    local card = Instance.new("Frame")
+    card.Size             = UDim2.new(1, -16, 0, 44)
+    card.Position         = UDim2.new(0, 8, 0, CY)
+    card.BackgroundColor3 = cCard
+    card.BorderSizePixel  = 0
+    card.Parent           = Content
+    Rnd(card, 9)
+    CY = CY + 52
+
+    local label = Instance.new("TextLabel")
+    label.Size     = UDim2.new(1, -58, 1, 0)
+    label.Position = UDim2.new(0, 12, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text     = icon .. "  " .. lbl
+    label.TextColor3 = cWht
+    label.Font       = FBOLD
+    label.TextSize   = 14
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = card
+
+    local track = Instance.new("Frame")
+    track.Size             = UDim2.new(0, 44, 0, 22)
+    track.Position         = UDim2.new(1, -52, 0.5, -11)
+    track.BackgroundColor3 = init and cGrn or cRed
+    track.BorderSizePixel  = 0
+    track.Parent           = card
+    Rnd(track, 11)
+
+    local knob = Instance.new("Frame")
+    knob.Size             = UDim2.new(0, 16, 0, 16)
+    knob.Position         = init and UDim2.new(0, 25, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel  = 0
+    knob.Parent           = track
+    Rnd(knob, 8)
+
+    local hit = Instance.new("TextButton")
+    hit.Size             = UDim2.new(1, 0, 1, 0)
+    hit.BackgroundTransparency = 1
+    hit.Text             = ""
+    hit.Parent           = track
+
+    local state = init
+    hit.MouseButton1Click:Connect(function()
+        state = not state
+        Tw(track, {BackgroundColor3 = state and cGrn or cRed})
+        Tw(knob,  {Position = state and UDim2.new(0,25,0.5,-8) or UDim2.new(0,3,0.5,-8)})
+        cb(state)
+    end)
+
+    return function(v)
+        state = v
+        track.BackgroundColor3 = v and cGrn or cRed
+        knob.Position = v and UDim2.new(0,25,0.5,-8) or UDim2.new(0,3,0.5,-8)
+    end
+end
+
+-- Slider card
+local function SRow(lbl, minV, maxV, initV, cb)
+    local card = Instance.new("Frame")
+    card.Size             = UDim2.new(1, -16, 0, 46)
+    card.Position         = UDim2.new(0, 8, 0, CY)
+    card.BackgroundColor3 = cCard
+    card.BorderSizePixel  = 0
+    card.Parent           = Content
+    Rnd(card, 9)
+    CY = CY + 54
+
+    local valLbl = Instance.new("TextLabel")
+    valLbl.Size     = UDim2.new(1, -8, 0, 16)
+    valLbl.Position = UDim2.new(0, 10, 0, 4)
+    valLbl.BackgroundTransparency = 1
+    valLbl.Text     = lbl .. ": " .. initV
+    valLbl.TextColor3 = cGry
+    valLbl.Font       = FREG
+    valLbl.TextSize   = 12
+    valLbl.TextXAlignment = Enum.TextXAlignment.Left
+    valLbl.Parent = card
+
+    local bar = Instance.new("Frame")
+    bar.Size             = UDim2.new(1, -20, 0, 5)
+    bar.Position         = UDim2.new(0, 10, 0, 26)
+    bar.BackgroundColor3 = Color3.fromRGB(42, 42, 62)
+    bar.BorderSizePixel  = 0
+    bar.Parent           = card
+    Rnd(bar, 3)
+
+    local fill = Instance.new("Frame")
+    fill.Size             = UDim2.new((initV - minV) / (maxV - minV), 0, 1, 0)
+    fill.BackgroundColor3 = cAcc
+    fill.BorderSizePixel  = 0
+    fill.Parent           = bar
+    Rnd(fill, 3)
+
+    local thumb = Instance.new("TextButton")
+    thumb.Size             = UDim2.new(0, 18, 0, 18)
+    thumb.Position         = UDim2.new((initV - minV) / (maxV - minV), 0, 0.5, -9)
+    thumb.BackgroundColor3 = Color3.new(1, 1, 1)
+    thumb.Text             = ""
+    thumb.BorderSizePixel  = 0
+    thumb.Parent           = bar
+    Rnd(thumb, 9)
+
+    local sliding = false
+    thumb.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end)
+    local sc = UIS.InputChanged:Connect(function(i)
+        if not sliding then return end
+        if i.UserInputType ~= Enum.UserInputType.Touch then return end
+        local rel = math.clamp(
+            (i.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        local val = math.floor(minV + rel * (maxV - minV))
+        fill.Size      = UDim2.new(rel, 0, 1, 0)
+        thumb.Position = UDim2.new(rel, 0, 0.5, -9)
+        valLbl.Text    = lbl .. ": " .. val
+        cb(val)
+    end)
+    table.insert(_G.JJS_CONNS, sc)
+end
+
+-- ══════════════════════════════════════════════
+--  POPULATE ROWS
+-- ══════════════════════════════════════════════
+
+SLabel("  COMBAT")
+TRow("🎯", "Lock-On", C.LockOn, function(v)
+    C.LockOn = v
+    if v then StartLock() else StopLock() end
+end)
+SRow("Range", 50, 400, C.LockRange, function(v) C.LockRange = v end)
+
+CY = CY + 6
+SLabel("  FLY")
+local setFly = TRow("🕊", "Fly", C.Fly, function(v)
+    C.Fly = v
+    if v then StartFly() else StopFly() end
+end)
+SRow("Speed", 10, 300, C.FlySpeed, function(v) C.FlySpeed = v end)
+
+CY = CY + 6
+SLabel("  PERFORMANCE")
+TRow("⚡", "Lag Reducer", C.Lag, function(v)
+    C.Lag = v
+    if v then StartLag() else StopLag() end
+end)
+
+CY = CY + 6
+SLabel("  CONFIG")
+
+-- Save / Reset buttons
+local btnCard = Instance.new("Frame")
+btnCard.Size             = UDim2.new(1, -16, 0, 38)
+btnCard.Position         = UDim2.new(0, 8, 0, CY)
+btnCard.BackgroundTransparency = 1
+btnCard.Parent           = Content
+CY = CY + 46
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Size             = UDim2.new(0.48, 0, 1, 0)
+saveBtn.Position         = UDim2.new(0, 0, 0, 0)
+saveBtn.BackgroundColor3 = cAcc
+saveBtn.Text             = "💾  Save"
+saveBtn.TextColor3       = cWht
+saveBtn.Font             = FBOLD
+saveBtn.TextSize         = 13
+saveBtn.BorderSizePixel  = 0
+saveBtn.Parent           = btnCard
+Rnd(saveBtn, 8)
+
+local rstBtn = Instance.new("TextButton")
+rstBtn.Size             = UDim2.new(0.48, 0, 1, 0)
+rstBtn.Position         = UDim2.new(0.52, 0, 0, 0)
+rstBtn.BackgroundColor3 = cCard
+rstBtn.Text             = "🔄  Reset"
+rstBtn.TextColor3       = cGry
+rstBtn.Font             = FBOLD
+rstBtn.TextSize         = 13
+rstBtn.BorderSizePixel  = 0
+rstBtn.Parent           = btnCard
+Rnd(rstBtn, 8)
+Bdr(rstBtn, cAcc, 1.2)
+
+saveBtn.MouseButton1Click:Connect(function()
+    -- _G.JJS_CFG is always live
+    Tw(saveBtn, {BackgroundColor3 = cGrn})
+    task.delay(0.8, function() Tw(saveBtn, {BackgroundColor3 = cAcc}) end)
+end)
+rstBtn.MouseButton1Click:Connect(function()
+    StopFly() StopLock() StopLag()
+    C.LockOn = false C.Fly = false C.Lag = false
+    C.LockRange = 150 C.FlySpeed = 60
+    setFly(false)
+    Tw(rstBtn, {BackgroundColor3 = cGrn})
+    task.delay(0.8, function() Tw(rstBtn, {BackgroundColor3 = cCard}) end)
+end)
+
+-- Lock in panel height now that all rows are placed
+FinishPanel()
+-- Re-apply minimise button
+MinBtn.MouseButton1Click:Connect(function() end) -- already connected above, just refresh PH ref
+
+-- ══════════════════════════════════════════════
+--  D-PAD  (bottom-left, only when flying)
+-- ══════════════════════════════════════════════
+local DPad = Instance.new("Frame")
+DPad.Size             = UDim2.new(0, 215, 0, 172)
+DPad.Position         = UDim2.new(0, 8, 1, -180)
+DPad.BackgroundTransparency = 1
+DPad.Visible          = false
+DPad.Parent           = SG
+
+local dLabel = Instance.new("TextLabel")
+dLabel.Size     = UDim2.new(1, 0, 0, 12)
+dLabel.Position = UDim2.new(0, 0, 0, 0)
+dLabel.BackgroundTransparency = 1
+dLabel.Text     = "FLY CONTROLS"
+dLabel.TextColor3 = cAcc
+dLabel.Font       = FBOLD
+dLabel.TextSize   = 9
+dLabel.TextXAlignment = Enum.TextXAlignment.Left
+dLabel.Parent = DPad
+
+local function DKey(txt, px, py, fkKey)
+    local b = Instance.new("TextButton")
+    b.Size             = UDim2.new(0, 48, 0, 48)
+    b.Position         = UDim2.new(0, px, 0, py)
+    b.BackgroundColor3 = cDpad
+    b.Text             = txt
+    b.TextColor3       = cWht
+    b.Font             = FBOLD
+    b.TextSize         = 20
+    b.BorderSizePixel  = 0
+    b.Parent           = DPad
+    Rnd(b, 10)
+    Bdr(b, cAcc, 1.2)
+
+    b.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            FK[fkKey] = true
+            Tw(b, {BackgroundColor3 = cAcc})
+        end
+    end)
+    b.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then
+            FK[fkKey] = false
+            Tw(b, {BackgroundColor3 = cDpad})
+        end
+    end)
+end
+
+--  WASD dpad  +  Q/E for rise/sink
+--       [W]               [Q]
+--  [A] [  ] [D]           [E]
+--       [S]
+DKey("▲",  56, 14, "w")
+DKey("◀",   2, 64, "a")
+DKey("▶", 110, 64, "d")
+DKey("▼",  56, 114, "s")
+DKey("↑",  168, 14, "q")
+DKey("↓",  168, 64, "e")
+
+-- Show/hide dpad based on fly state
+local dpw = RS.Heartbeat:Connect(function()
+    if DPad.Visible ~= C.Fly then
+        DPad.Visible = C.Fly
+    end
+end)
+table.insert(_G.JJS_CONNS, dpw)
+
+-- ══════════════════════════════════════════════
+--  RESPAWN
+-- ══════════════════════════════════════════════
+local rc = LP.CharacterAdded:Connect(function()
+    StopFly()
+    StopLock()
+    C.Fly    = false
+    C.LockOn = false
+    setFly(false)
+end)
+table.insert(_G.JJS_CONNS, rc)
+
+-- ══════════════════════════════════════════════
+print("[JJS] Loaded! UI is top-right. Drag to move.")
